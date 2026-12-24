@@ -15,11 +15,46 @@
   if (!X || !X.Gesture) return;
 
   const G = X.Gesture;
-  const BASE = './vendor/mediapipe/';
+  // 基于页面 URL 解析成绝对地址：动态 import() 默认相对“模块文件”解析，
+  // 会把 ./vendor 解析成 js/vendor（404）。必须用 location 作为基准，
+  // 这样 GitHub Pages 子路径（/christmas-tree/）和本地根路径（/）都正确。
+  const BASE = new URL('vendor/mediapipe/', location.href).href;
   let landmarker = null, video = null, stream = null, running = false;
   let previewWrap = null, previewVideo = null, previewCanvas = null, previewCtx = null;
   let statusEl = null, labelEl = null;
   let lastDetect = 0, lastGesture = 'none', stable = 0, cooldownUntil = 0;
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  // 模块导入重试：浏览器会缓存失败的同 URL import，重试必须换 URL
+  async function importWithRetry(url, tries) {
+    let lastErr = null;
+    for (let i = 0; i < tries; i++) {
+      try {
+        const u = i === 0 ? url : url + (url.indexOf('?') >= 0 ? '&' : '?') + 'retry=' + i;
+        return await import(u);
+      } catch (e) {
+        lastErr = e;
+        if (i < tries - 1) {
+          if (statusEl) statusEl.textContent = '模型下载超时，重试中 (' + (i + 2) + '/' + tries + ')…';
+          await sleep(900 * (i + 1));
+        }
+      }
+    }
+    throw lastErr;
+  }
+
+  // 把底层英文异常改写为可读中文提示
+  function friendlyError(err) {
+    const m = String((err && err.message) || err || '');
+    if (/dynamically imported|Failed to fetch|ERR_|network|timeout|Load failed/i.test(m)) {
+      return '模型下载失败，请检查网络后重试';
+    }
+    if (/Permission|NotAllowed|denied/i.test(m)) return '未授权摄像头，请在地址栏允许后重试';
+    if (/NotFound|Requested device|device not found/i.test(m)) return '未检测到摄像头设备';
+    if (/不支持的/i.test(m)) return m;
+    return m || '未知错误';
+  }
 
   const GESTURE_LABEL = {
     victory: '✌ 比 V · 走向彼此', fist: '✊ 握拳 · 烟花',
@@ -146,21 +181,37 @@
       await previewVideo.play();
 
       if (statusEl) statusEl.textContent = '正在加载手势模型…';
-      const mod = await import(BASE + 'vision_bundle.js');
+      // ESM 动态导入失败（网络抖动）时加查询串重试：浏览器会缓存失败的同 URL import
+      const mod = await importWithRetry(BASE + 'vision_bundle.js', 3);
       const vision = await mod.FilesetResolver.forVisionTasks(BASE + 'wasm');
-      const opts = {
-        baseOptions: { modelAssetPath: BASE + 'models/hand_landmarker.task', delegate: 'GPU' },
+      const optsBase = {
         runningMode: 'VIDEO', numHands: 1,
         minHandDetectionConfidence: 0.5,
         minHandPresenceConfidence: 0.5,
         minTrackingConfidence: 0.5
       };
-      try {
-        landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
-      } catch (e) {
-        opts.baseOptions.delegate = 'CPU';
-        landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
+      // wasm / 模型 7.8MB 下载同样可能受网络抖动影响：整体重试 3 次
+      let lastErr = null;
+      for (let attempt = 0; attempt < 3 && !landmarker; attempt++) {
+        if (attempt > 0) {
+          if (statusEl) statusEl.textContent = '模型下载超时，重试中 (' + (attempt + 1) + '/3)…';
+          await sleep(900 * attempt);
+        }
+        try {
+          const opts = Object.assign({}, optsBase, {
+            baseOptions: { modelAssetPath: BASE + 'models/hand_landmarker.task', delegate: 'GPU' }
+          });
+          try {
+            landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
+          } catch (gpuErr) {
+            opts.baseOptions.delegate = 'CPU';
+            landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
+          }
+        } catch (e) {
+          lastErr = e;
+        }
       }
+      if (!landmarker) throw lastErr || new Error('模型初始化失败');
       G.enabled = true;
       running = true;
       if (statusEl) statusEl.textContent = '识别中';
@@ -171,7 +222,7 @@
     } catch (err) {
       console.warn('[gesture]', err);
       G.disable();
-      G.status('error', err && err.message ? err.message : '未知错误');
+      G.status('error', friendlyError(err));
       return false;
     } finally {
       G.loading = false;
