@@ -22,7 +22,7 @@
   let landmarker = null, video = null, stream = null, running = false;
   let previewWrap = null, previewVideo = null, previewCanvas = null, previewCtx = null;
   let statusEl = null, labelEl = null;
-  let lastDetect = 0, lastGesture = 'none', stable = 0, cooldownUntil = 0;
+  let lastDetect = 0;
 
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
@@ -56,10 +56,10 @@
     return m || '未知错误';
   }
 
+  // 与原开源项目一致的中文标签
   const GESTURE_LABEL = {
-    victory: '✌ 比 V · 走向彼此', fist: '✊ 握拳 · 烟花',
-    open: '🖐 张掌 · 点亮树灯', point: '☝ 单指 · 换配色',
-    pinch: '🤏 捏合 · 撒星火', none: '未识别'
+    open: '张掌 · 转树', point: '单指 · 转树', victory: '✌ · 切歌',
+    pinch: '捏合 · 缩放', fist: '握拳 · 炸开', none: '—'
   };
 
   // 手指骨架连线（MediaPipe 21 点标准连接）
@@ -69,7 +69,8 @@
     [13,17],[17,18],[18,19],[19,20], [0,17]
   ];
 
-  // 21 个关键点的几何分类（纯数值，无需额外模型）
+  // 21 个关键点的几何分类（照搬原开源项目 jirui_index.html）
+  // 返回 { name, pinch, palm, thumbOut }，供连续状态驱动使用
   function dist3(a, b) {
     const dx = a.x - b.x, dy = a.y - b.y, dz = (a.z || 0) - (b.z || 0);
     return Math.hypot(dx, dy, dz);
@@ -83,13 +84,23 @@
       if (dist3(lm[tips[i]], wrist) > dist3(lm[pips[i]], wrist) * 1.08) ext++;
     }
     const pinch = dist3(lm[4], lm[8]) / size;
-    if (pinch < 0.42) return 'pinch';
-    if (ext === 0) return 'fist';
-    if (ext >= 4) return 'open';
-    if (ext === 2 && dist3(lm[8], wrist) > dist3(lm[12], wrist) * 0.75) return 'victory';
-    if (ext === 1) return 'point';
-    return 'none';
+    const thumbOut = dist3(lm[4], lm[17]) > dist3(lm[3], lm[17]) * 1.05;
+
+    let name = 'none';
+    if (pinch < 0.42) name = 'pinch';
+    else if (ext === 0) name = 'fist';
+    else if (ext >= 4) name = 'open';
+    else if (ext === 2 && dist3(lm[8], wrist) > dist3(lm[12], wrist) * 0.75) name = 'victory';
+    else if (ext === 1) name = 'point';
+
+    // 掌心位置（镜像到预览画面坐标系，与原项目一致）
+    const palm = {
+      x: 1 - (lm[9].x * 0.5 + lm[0].x * 0.5),
+      y: lm[9].y * 0.6 + lm[0].y * 0.4
+    };
+    return { name, pinch, palm, thumbOut };
   }
+  G._classify = classify; // 便于单元测试
 
   // 在预览窗上绘制手部关键点与骨架
   function drawPreview(lm, name) {
@@ -138,18 +149,11 @@
       try {
         const res = landmarker.detectForVideo(video, now);
         const lm = res && res.landmarks && res.landmarks[0];
-        const name = lm ? classify(lm) : 'none';
-        drawPreview(lm, name);
-        if (typeof G.onFrame === 'function') G.onFrame(lm, name);
-        if (labelEl) labelEl.textContent = GESTURE_LABEL[name] || '未识别';
-
-        if (name === lastGesture) stable++;
-        else { stable = 0; lastGesture = name; }
-        if (stable >= 5 && name !== 'none' && now >= cooldownUntil) {
-          G.emit(name);
-          stable = 0;
-          cooldownUntil = now + 1100; // 冷却 1.1s，防止一次手势连发
-        }
+        // 照搬原项目：每帧输出连续状态（name / pinch / palm），由主循环平滑驱动场景
+        const info = lm ? classify(lm) : { name: 'none', pinch: 1, palm: null, thumbOut: false };
+        drawPreview(lm, info.name);
+        if (typeof G.onFrame === 'function') G.onFrame(info);
+        if (labelEl) labelEl.textContent = GESTURE_LABEL[info.name] || '—';
       } catch (e) { /* 忽略单帧异常，不中断识别 */ }
     }
     requestAnimationFrame(loop);

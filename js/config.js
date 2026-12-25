@@ -53,10 +53,10 @@ window.Xmas = window.Xmas || {};
 
   // ---- 3D 相机状态 ----
   X.cam = {
-    rotY: 0.35,        // 水平旋转角（拖动改变）
+    rotY: 0.35,        // 水平旋转角（拖动/手势改变）
     rotX: 0.10,        // 俯仰角
-    targetRotY: 0.35,
-    targetRotX: 0.10,
+    dist: 34,          // 相机距离（捏合手势缩放）
+    targetDist: 34,
     autoRotate: true,
     shake: 0,          // 电影感手持轻微晃动
     // 每帧缓存的相机参数（由 X.syncCam 更新），避免每个粒子重复算三角函数
@@ -69,7 +69,7 @@ window.Xmas = window.Xmas || {};
     c.cy = Math.cos(c.rotY); c.sy = Math.sin(c.rotY);
     c.cx = Math.cos(c.rotX); c.sx = Math.sin(c.rotX);
     c.halfW = W * 0.5; c.halfH = H * 0.52;
-    c.fov = X.CFG.fov; c.camDist = X.CFG.camDist; c.camY = X.CFG.camY;
+    c.fov = X.CFG.fov; c.camDist = c.dist; c.camY = X.CFG.camY;
   };
 
   // 将世界坐标 (x,y,z) 投影到屏幕 {x, y, scale, z}

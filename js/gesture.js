@@ -1,12 +1,11 @@
 /* ============================================================
  * gesture.js — 手势识别统一接口（由 gesture-mediapipe.js 实现）
  *
- * 手势 → 动作映射（见 main.js 的 Xmas.Gesture.onGesture）：
- *   ✌ victory -> 触发「两人走近相拥」剧情
- *   ✊ fist    -> 放一轮烟花
- *   🖐 open    -> 树灯点亮一圈 / 粒子爆发
- *   ☝ point   -> 切换主题配色
- *   🤏 pinch   -> 撒星火（额外烟花）
+ * 沿用原开源项目（jirui_index.html）的连续手势映射：
+ *   🖐 open / ☝ point / ✌ victory -> 手掌位置连续控制「转树 + 俯仰」
+ *   🤏 pinch                      -> 捏合程度连续控制「相机远近」
+ *   ✊ fist                        -> 按住「粒子炸散」，松拳「烟花 + 泛光」
+ *   ✌ victory 边沿                -> 切换背景音乐
  * ============================================================ */
 (function (X) {
   'use strict';
@@ -14,9 +13,9 @@
   const G = {
     enabled: false,
     loading: false,
-    onGesture: null,     // 由 main.js 注入：识别到手势时回调
+    onGesture: null,     // 兼容旧接口（当前未用）
     onStatus: null,      // 由 main.js 注入：状态变化时回调 (state, detail)
-    onFrame: null,       // 由 main.js 注入：每帧识别结果回调 (landmarks, gestureName)
+    onFrame: null,       // 由 main.js 注入：每帧识别结果回调 ({name,pinch,palm,thumbOut})
     _handlers: {},
 
     status: function (state, detail) {

@@ -13,7 +13,8 @@
   let lights = [];
   let lightWave = -1;      // 树灯点亮进度 0..1，-1 表示未触发
   let lightGlow = 0;       // 整体亮度增益（相拥后提升）
-  let burst = 0;           // 粒子爆发增益
+  let burst = 0;           // 粒子爆散程度 0..1（握拳按住时=1，松手回弹）
+  let explodeTarget = 0;   // 握拳按住的目标值（照搬原项目 explodeTarget）
 
   // 世界坐标生成：t=0 在树底，t=1 在树顶
   function conePoint(t, ang, rScale) {
@@ -78,18 +79,24 @@
     lightWave = 0;
   };
   Tree.resetLights = function () {
-    lightWave = -1; lightGlow = 0; burst = 0;
+    lightWave = -1; lightGlow = 0; burst = 0; explodeTarget = 0;
   };
   Tree.triggerBurst = function () {
     burst = 1;
   };
+  // 握拳按住 → 1，松开 → 0（原项目 explode 连续驱动）
+  Tree.setExplode = function (on) {
+    explodeTarget = on ? 1 : 0;
+  };
+  Tree.getExplode = function () { return burst; };
 
   // gather: 0 = 完全散开（星云盘），1 = 完全聚成树
   // ribbonProgress: 0..1 光带绕树进度（开场）
   Tree.draw = function (ctx, W, H, dt, t, gather, theme, ribbonProgress) {
     if (lightWave >= 0 && lightWave < 1.4) lightWave += dt / 1900;
     if (lightWave > 1.4) lightWave = 1.4;
-    if (burst > 0) burst = Math.max(0, burst - dt / 1400);
+    // 照搬原项目：explode 平滑趋近目标（按住握拳=1，松开=0 回弹）
+    burst += (explodeTarget - burst) * Math.min(1, dt / 1000 * 3.4);
     // 亮起后维持柔和常亮
     const targetGlow = lightWave >= 0 ? Math.min(1, lightWave) : 0;
     lightGlow = X.lerp(lightGlow, targetGlow, 0.08);
@@ -98,7 +105,8 @@
     const c = X.cam;
     const glowScale = 1 + lightGlow * 0.4;
     const alphaBase = 0.92 + lightGlow * 0.45;
-    const burstK = burst * burst * 3.2;
+    const ex = burst * burst;          // 与原项目 uExplode^2 一致
+    const burstK = ex * 5.0;           // 粒子沿随机方向炸开距离
     const spriteAlpha = 1.0; // 精灵中心是白核、边缘柔光，需满 alpha 才有足够亮度
 
     ctx.save();
@@ -111,7 +119,9 @@
       let wy = p.sy + (p.ty - p.sy) * eGather;
       let wz = p.sz + (p.tz - p.sz) * eGather;
       if (burstK > 0) {
-        wx += p.bx * burstK; wy += p.by * burstK * 0.75; wz += p.bz * burstK;
+        wx += p.bx * burstK;
+        wy += p.by * burstK * 0.75 + ex * (p.phase / 6.28 - 0.35) * 3.4; // 炸开时略微上浮
+        wz += p.bz * burstK;
       }
       // 内联投影（复用每帧缓存的三角函数）
       let x = wx * c.cy - wz * c.sy;
@@ -128,7 +138,7 @@
       const r = Math.max(0.5, p.size * scale * 0.032 * glowScale);
       // 星芒粒子更大、闪烁更明显（模拟参考图里一闪一闪的十字光）
       const starBoost = p.isStar ? (0.65 + 0.55 * (0.5 + 0.5 * Math.sin(t * 0.004 + p.phase))) : 1;
-      ctx.globalAlpha = X.clamp((0.30 + 0.52 * tw) * alphaBase, 0, 0.95) * spriteAlpha * starBoost;
+      ctx.globalAlpha = X.clamp((0.30 + 0.52 * tw) * alphaBase, 0, 0.95) * spriteAlpha * starBoost * (1 - ex * 0.25);
       const d = r * (p.isStar ? 5.2 : 3.4);
       ctx.drawImage(p.sprite, sx - d * 0.5, sy - d * 0.5, d, d);
     }
@@ -217,7 +227,7 @@
     // ---- 树顶巨型粉白光球（参考图顶部的发光球）----
     const top = { x: 0, y: X.CFG.groundY + X.CFG.treeHeight + 0.55, z: 0 };
     const sp = X.project(top.x, top.y, top.z, W, H);
-    const starA = X.clamp(gather * 1.3, 0, 1);
+    const starA = X.clamp(gather * 1.3, 0, 1) * (1 - burst * 0.5);
     const orb = (1.0 + 0.10 * Math.sin(t * 0.003)) * sp.scale * 0.22;
     X.drawHalo(ctx, sp.x, sp.y, orb * 8.0, '#ff7ec2', starA * (0.6 + lightGlow * 0.25));
     X.drawHalo(ctx, sp.x, sp.y, orb * 3.8, '#ffd0ec', starA * 0.9);
