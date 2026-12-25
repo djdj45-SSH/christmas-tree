@@ -80,17 +80,24 @@
   #startBtn:hover{transform:translateX(-50%) scale(1.05);box-shadow:0 0 30px rgba(255,111,181,.55)}
   @keyframes floaty{50%{transform:translateX(-50%) translateY(-5px)}}
 
-  /* 手势摄像头预览小窗 */
+  /* 手势摄像头预览小窗（点标题栏可折叠成贴边小条） */
   #handPanel{position:fixed;left:18px;bottom:18px;z-index:30;width:216px;
     border-radius:14px;border:1px solid rgba(255,160,210,.32);
     background:rgba(20,8,30,.68);backdrop-filter:blur(10px);padding:9px;
     box-shadow:0 8px 30px rgba(0,0,0,.4),0 0 20px rgba(255,111,181,.15);
     opacity:0;transform:translateY(12px);pointer-events:none;
-    transition:opacity .4s,transform .4s}
+    transition:opacity .4s,transform .4s,width .25s}
   #handPanel.show{opacity:1;transform:translateY(0);pointer-events:auto}
   .handTitle{display:flex;align-items:center;gap:7px;font-size:11px;color:#ffe0f0;
-    letter-spacing:.5px;margin-bottom:7px}
-  .handDot{width:7px;height:7px;border-radius:50%;background:#7dffb0;
+    letter-spacing:.5px;margin-bottom:7px;cursor:pointer;user-select:none}
+  .handTitle::after{content:'▾';margin-left:auto;opacity:.7;font-size:10px}
+  #handPanel.folded .handTitle{margin-bottom:0}
+  #handPanel.folded .handTitle::after{content:'▴'}
+  /* 折叠时移出可视区而非 display:none：保持 video 渲染解码，避免推理断帧 */
+  #handPanel.folded .handView{position:absolute;left:-9999px;top:0;pointer-events:none}
+  #handPanel.folded .handLabel{display:none}
+  #handPanel.folded{width:auto;padding:6px 10px;background:rgba(20,8,30,.5)}
+  .handDot{width:7px;height:7px;border-radius:50%;background:#7dffb0;flex:none;
     box-shadow:0 0 8px #7dffb0}
   .handDot.wait{background:#ffd98a;box-shadow:0 0 8px #ffd98a;animation:pulse 1s infinite}
   .handView{position:relative;width:198px;height:148px;border-radius:9px;overflow:hidden;
@@ -100,6 +107,13 @@
   .handView canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
   .handLabel{margin-top:7px;text-align:center;font-size:11px;color:#ffd6ea;
     letter-spacing:.5px;text-shadow:0 0 8px rgba(255,111,181,.4)}
+  /* 手机端缩小预览窗，避免遮挡画面（参考原开源项目） */
+  @media (max-width:640px){
+    #handPanel{left:10px;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 10px);width:130px;padding:6px}
+    .handView{width:116px;height:87px}
+    .handTitle{font-size:10px;gap:5px;margin-bottom:5px}
+    .handLabel{font-size:10px;margin-top:5px}
+  }
 
   /* 轻提示 toast */
   #toast{position:fixed;left:50%;top:74px;transform:translateX(-50%) translateY(-8px);

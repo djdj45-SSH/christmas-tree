@@ -158,6 +158,10 @@
       '<canvas id="handCanvas" width="200" height="150"></canvas></div>' +
       '<div class="handLabel" id="handLabel">把手放进画面里</div>';
     document.body.appendChild(previewWrap);
+    // 点标题栏折叠/展开，避免小窗遮挡画面
+    previewWrap.querySelector('.handTitle').addEventListener('click', () => {
+      previewWrap.classList.toggle('folded');
+    });
     previewVideo = document.getElementById('handVideo');
     previewCanvas = document.getElementById('handCanvas');
     previewCtx = previewCanvas.getContext('2d');
