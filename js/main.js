@@ -1,6 +1,15 @@
 /* ============================================================
  * main.js — 主循环、剧情状态机、交互、代码面板、合成音乐
- * 状态：INTRO → IDLE → WALKING → HUG → CELEBRATE → DONE
+ * 手势体系：1:1 照搬参考项目 newlxj/christmas-tree-for-tiktok
+ *   ☝ point   → FOCUS 随机聚焦放大一张照片
+ *   🖐 open    → SCATTER 粒子散开
+ *   ✊ fist    → TREE 聚成圣诞树
+ *   👍 thumb   → 暗色主题（黑色背景）
+ *   🤙 shaka   → 浅色主题（白色背景）
+ *   ✌ victory → 显示金色祝福文字 + 背景散开
+ *   👌 ok      → 隐藏/显示 UI（同 H 键）
+ *   手掌位置   → 连续控制树旋转（左右/上下）
+ * 剧情状态：INTRO → IDLE → WALKING → HUG → CELEBRATE → DONE
  * ============================================================ */
 (function (X) {
   'use strict';
@@ -29,6 +38,8 @@
   X.FX.initStars();
   X.FX.initSnow();
   X.Tree.init();
+  X.Photos.init();
+  X.Text.init();
   window.addEventListener('resize', () => { X.resize(canvas); X.syncCam(X.view.W, X.view.H); });
 
   // ---------- 左上角代码面板（逐行打字）----------
@@ -64,7 +75,6 @@
         out += line + '\n'; acc += plain.length;
       } else {
         const take = codeChars - acc;
-        // 对带标签的行做简单安全截断：只显示纯文本前缀
         out += plain.slice(0, take) + '<span class="cur"></span>';
         done = true;
       }
@@ -92,10 +102,16 @@
     osc.connect(gain); gain.connect(audioCtx.destination);
     osc.start(now); osc.stop(now + dur * 0.45);
   }
+  function syncAudioBtn() {
+    const b = $('btnAudio');
+    if (b) b.textContent = musicOn ? '⏸ 暂停' : '▶ 播放';
+  }
   function toggleMusic() {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     musicOn = !musicOn;
-    $('btnMusic').classList.toggle('on', musicOn);
+    const tm = $('btnMusic');
+    if (tm) tm.classList.toggle('on', musicOn);
+    syncAudioBtn();
     if (musicOn) {
       audioCtx.resume();
       const tick = () => {
@@ -144,7 +160,16 @@
     hint.style.opacity = '0.9';
   }
 
-  // ---------- 手势接口接入（照搬原开源项目 jirui_index.html 的连续映射） ----------
+  // ---------- 手势接入：照搬参考项目 processGestures + 模式 ----------
+  const MODES = { TREE: 'tree', SCATTER: 'scatter', FOCUS: 'focus' };
+  let mode = MODES.TREE;
+  let gestureLock = 0;      // 冷却帧数（每次检测帧 -1，参考项目同款）
+  let handActive = false;   // 当前是否检测到手
+  const handRot = { x: 0, y: 0 }; // 手掌位置 -> 旋转（参考项目 STATE.rotation）
+  let autoRot = 0;          // 无手时缓慢自动旋转
+  let bloomPulse = 0;       // 泛光脉冲（切模式/祝福时闪一下）
+  let uiHidden = false;
+
   let toastTimer = null;
   function toast(msg, ms) {
     const el = $('toast');
@@ -154,76 +179,137 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), ms || 2600);
   }
 
-  // 每帧识别状态：{ name, pinch, palm, thumbOut }
-  let handInfo = null;
-  const handSmooth = { x: 0.5, y: 0.5 };
-  let lastHandGesture = 'none';
-  let handDriving = false;   // 张掌/单指/V 正在驱动视角
-  let bloomPulse = 0;        // 泛光脉冲（松拳/握拳时闪烁，对应原项目 bloomPulse）
-
-  X.Gesture.onFrame = function (info) {
-    handInfo = info;
-  };
-
-  // 照搬原项目 applyHand(dt) + frameCamera(dt)：dt 为秒
-  function applyHand(ds, W, H) {
-    const has = !!(handInfo && handInfo.palm);
-    const g = has ? handInfo.name : 'none';
-    if (has) {
-      handSmooth.x += (handInfo.palm.x - handSmooth.x) * Math.min(1, ds * 8);
-      handSmooth.y += (handInfo.palm.y - handSmooth.y) * Math.min(1, ds * 8);
-    }
-    const active = has && g !== 'none';
-
-    // 张掌 / 单指 / V：手掌左右 → 转树，上下 → 俯仰
-    const rotateGesture = active && (g === 'open' || g === 'point' || g === 'victory');
-    handDriving = rotateGesture;
-    if (rotateGesture) {
-      userRotY += ((handSmooth.x - 0.5) * 2.6 - userRotY) * Math.min(1, ds * 3);
-      userRotX += (X.clamp(0.13 + (0.5 - handSmooth.y) * 0.55, -0.22, 0.32) - userRotX) * Math.min(1, ds * 3);
-    }
-
-    // 捏合：捏合程度 → 相机远近；不捏合时缓回默认距离
-    if (active && g === 'pinch') {
-      const k = X.clamp((handInfo.pinch - 0.15) / 0.9, 0, 1);
-      X.cam.targetDist = 16 + k * 34;
-    } else {
-      X.cam.targetDist += (X.CFG.camDist - X.cam.targetDist) * Math.min(1, ds * 2);
-    }
-    X.cam.dist += (X.cam.targetDist - X.cam.dist) * Math.min(1, ds * 3.2);
-
-    // 握拳按住 → 粒子炸散（tree.js 内平滑回弹）
-    X.Tree.setExplode(active && g === 'fist');
-
-    // 手势切换边沿：松拳放烟花、握拳放一发、V 切歌
-    if (g !== lastHandGesture) {
-      if (lastHandGesture === 'fist' && g !== 'fist') {
-        X.FX.burstFireworks(W, H, 3);
-        bloomPulse = 1;
-      }
-      if (g === 'victory') toggleMusic();
-      if (g === 'fist') {
-        X.FX.burstFireworks(W, H, 1);
-        bloomPulse = 1;
-      }
-      lastHandGesture = g;
-    }
-    bloomPulse = Math.max(0, bloomPulse - ds * 1.8);
+  function debugGesture(text) {
+    const el = $('debugInfo');
+    if (el) el.textContent = '你的手势: ' + text;
   }
 
-  X.Gesture.onStatus = function (state, detail) {
+  // 主题：dark（👍 黑底）/ light（🤙 白底）/ pink（默认）
+  function setTheme(name) {
+    const t = X.THEMES[name];
+    if (!t || theme === t) return;
+    theme = t;
+    X.Tree.setTheme(theme);
+    if (name === 'dark') toast('👍 黑色主题', 1800);
+    else if (name === 'light') toast('🤙 白色主题', 1800);
+  }
+
+  // 模式切换（自动联动文字/聚焦/树）
+  function setMode(m) {
+    if (mode === m) return;
+    if (mode === MODES.FOCUS && m !== MODES.FOCUS) X.Photos.clearFocus();
+    mode = m;
+    X.Tree.setMode(m);
+    if (m === MODES.TREE) toast('✊ 粒子聚成圣诞树', 1600);
+    else if (m === MODES.SCATTER) toast('🖐 粒子散开', 1600);
+  }
+
+  function toggleUI() {
+    uiHidden = !uiHidden;
+    document.body.classList.toggle('clean', uiHidden);
+  }
+
+  // 每帧识别结果：{ detected, name, palm, rot }
+  // 参考项目 processGestures：先旋转，再 gestureLock 冷却，再按优先级判定
+  X.Gesture.onFrame = function (info) {
+    if (!info || !info.detected) {
+      handActive = false;
+      // 无手：旋转衰减 + 隐藏金色文字并恢复树形（参考项目逻辑）
+      handRot.x *= 0.95; handRot.y *= 0.95;
+      if (X.Text.isVisible()) {
+        X.Text.setVisible(false);
+        if (mode !== MODES.TREE) setMode(MODES.TREE);
+      }
+      debugGesture('未找到手');
+      return;
+    }
+    handActive = true;
+    // 手掌位置连续控旋转：targetRotY=(0.5-palm.x)*3, targetRotX=(palm.y-0.5)*2（参考项目同款）
+    handRot.y += (info.rot.y - handRot.y) * 0.1;
+    handRot.x += (info.rot.x - handRot.x) * 0.1;
+
+    if (gestureLock > 0) { gestureLock--; return; }
+
+    const g = info.name;
+    // 0. OK 👌：隐藏/显示界面
+    if (g === 'ok') {
+      toggleUI();
+      debugGesture('OK (👌' + (uiHidden ? '隐藏界面' : '显示界面') + ')');
+      gestureLock = 25;
+      return;
+    }
+    // 🤙 SHAKA：白色主题；其他手势出现时隐藏文字并恢复树
+    if (g === 'shaka') {
+      debugGesture('666 (🤙白色主题)');
+      setTheme('light');
+      gestureLock = 10;
+    } else if (X.Text.isVisible()) {
+      X.Text.setVisible(false);
+      if (mode === MODES.SCATTER) setMode(MODES.TREE);
+    }
+    // 1. ✌ 剪刀手：金色祝福文字 + 背景散开
+    if (g === 'victory') {
+      debugGesture('✌️ (' + X.Text.getContent() + ')');
+      X.Text.setVisible(true);
+      bloomPulse = 1;
+      if (mode !== MODES.SCATTER) setMode(MODES.SCATTER);
+      gestureLock = 20;
+      return;
+    }
+    // 2. 👍 点赞：黑色主题
+    if (g === 'thumb') {
+      debugGesture('点赞 (👍黑色主题)');
+      setTheme('dark');
+      gestureLock = 5;
+    }
+    // 3. ☝ 单指：随机聚焦放大一张照片
+    if (g === 'point') {
+      debugGesture('聚焦 (选择☝️)');
+      if (mode !== MODES.FOCUS) {
+        setMode(MODES.FOCUS);
+        X.Photos.pickFocus();
+        X.Tree.setMode(MODES.FOCUS);
+        toast('☝ 聚焦照片', 1600);
+        gestureLock = 15;
+      }
+      return;
+    }
+    // 4. ✊ 握拳：聚成圣诞树（参考项目中 thumb 也会走到这里）
+    if (g === 'fist' || g === 'thumb') {
+      debugGesture(g === 'thumb' ? '点赞 (👍黑色主题)' : '拳头 (✊圣诞树)');
+      if (mode !== MODES.TREE) {
+        setMode(MODES.TREE);
+        gestureLock = 18;
+      }
+      return;
+    }
+    // 5. 🖐 张开：粒子散开
+    if (g === 'open') {
+      debugGesture('张开 (🖐️散开)');
+      if (mode !== MODES.SCATTER) {
+        setMode(MODES.SCATTER);
+        gestureLock = 10;
+      }
+      return;
+    }
+    debugGesture('...');
+  };
+
+  X.Gesture.onStatus = function (s, detail) {
     const btn = $('btnGesture');
-    if (state === 'loading') btn.classList.add('on');
-    else if (state === 'ready') {
+    if (s === 'loading') btn.classList.add('on');
+    else if (s === 'ready') {
       btn.classList.add('on');
-      toast('✋ 手势已开启：张开手掌转树 · 捏合缩放 · 握拳炸开 · 比 ✌ 切歌', 4600);
-    } else if (state === 'error') {
+      toast('✋ 手势已开启：☝️聚焦 · 🖐️散开 · ✊聚树 · 👍黑底 · ✌️祝福 · 👌隐藏界面', 4600);
+    } else if (s === 'error') {
       btn.classList.remove('on');
       toast('手势启动失败：' + (detail || '请允许摄像头权限，并通过 https / localhost 打开'), 5000);
-    } else if (state === 'off') {
+    } else if (s === 'off') {
       btn.classList.remove('on');
-      handInfo = null;
-      X.Tree.setExplode(false);
+      handActive = false;
+      handRot.x = 0; handRot.y = 0;
+      X.Text.setVisible(false);
+      if (mode !== MODES.TREE) setMode(MODES.TREE);
     }
   };
 
@@ -231,12 +317,75 @@
     if (X.Gesture.enabled) { X.Gesture.disable(); toast('已关闭手势'); }
     else await X.Gesture.enable();
   }
-  $('btnGesture').addEventListener('click', e => { e.stopPropagation(); toggleGesture(); });
 
-  function toggleTheme() {
-    theme = theme.name === 'pink' ? X.THEMES.gold : X.THEMES.pink;
-    X.Tree.setTheme(theme);
+  // ---------- 照片上传（📷 添加相片）----------
+  function setupPhotoUpload() {
+    const btnPhoto = $('btnPhoto'), fileInput = $('fileInput');
+    if (btnPhoto && fileInput) {
+      btnPhoto.addEventListener('click', e => { e.stopPropagation(); fileInput.click(); });
+      fileInput.addEventListener('change', e => {
+        const files = e.target.files;
+        if (!files || !files.length) return;
+        X.Photos.addFiles(files, () => {
+          toast('📷 已添加 ' + X.Photos.count() + ' 张照片粒子', 2400);
+        });
+        fileInput.value = '';
+      });
+    }
   }
+
+  // ---------- 高级模式面板（祝福语 + 音乐 + 手势状态）----------
+  function setupAdvanced() {
+    const btnAdv = $('btnAdvanced'), panel = $('advPanel');
+    if (!btnAdv || !panel) return;
+    btnAdv.addEventListener('click', e => {
+      e.stopPropagation();
+      panel.classList.toggle('show');
+    });
+    // 点击外部关闭（参考项目同款）
+    window.addEventListener('click', e => {
+      if (panel.classList.contains('show') && !panel.contains(e.target) && e.target !== btnAdv) {
+        panel.classList.remove('show');
+      }
+    });
+    // 自定义祝福语（最多 20 字符，500ms 防抖，参考项目同款）
+    const input = $('customTextInput');
+    let typingTimer;
+    input.addEventListener('input', e => {
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(() => {
+        X.Text.setContent(e.target.value);
+      }, 500);
+    });
+    input.addEventListener('click', e => e.stopPropagation());
+    // 音乐播放按钮（面板内）
+    const btnAudio = $('btnAudio');
+    btnAudio.addEventListener('click', e => { e.stopPropagation(); toggleMusic(); });
+  }
+
+  // ---------- 分享好友（🔗 复制链接）----------
+  function setupShare() {
+    const btnShare = $('btnShare');
+    if (!btnShare) return;
+    btnShare.addEventListener('click', e => {
+      e.stopPropagation();
+      const url = location.href;
+      const done = () => toast('🔗 链接已复制，分享给好友吧', 2400);
+      const fallback = () => {
+        const ta = document.createElement('textarea');
+        ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand('copy'); done(); }
+        catch (err) { toast('复制失败，请手动复制地址栏链接', 2600); }
+        document.body.removeChild(ta);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done).catch(fallback);
+      } else fallback();
+    });
+  }
+
+  $('btnGesture').addEventListener('click', e => { e.stopPropagation(); toggleGesture(); });
 
   // ---------- 交互：点击 / 拖动 ----------
   let down = null, dragged = false;
@@ -262,34 +411,44 @@
     down = null;
   });
   startBtn.addEventListener('click', e => { e.stopPropagation(); triggerStory(); });
-  $('btnMusic').addEventListener('click', toggleMusic);
-  $('btnReplay').addEventListener('click', replay);
-  $('btnFull').addEventListener('click', () => {
+  $('btnReplay').addEventListener('click', e => { e.stopPropagation(); replay(); });
+  $('btnFull').addEventListener('click', e => {
+    e.stopPropagation();
     if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
     else document.exitFullscreen?.();
   });
   window.addEventListener('keydown', e => {
     const k = e.key.toLowerCase();
-    if (k === 'h') document.body.classList.toggle('clean');
+    if (k === 'h') toggleUI();
     else if (k === 'r') replay();
     else if (k === 'm') toggleMusic();
     else if (k === ' ') { e.preventDefault(); triggerStory(); }
   });
 
+  setupPhotoUpload();
+  setupAdvanced();
+  setupShare();
+  syncAudioBtn();
+
   // ---------- 主循环 ----------
   function frame(now) {
     const dt = Math.min(48, now - last); last = now;
+    const ds = dt / 1000;
     stateT += dt;
     const W = X.view.W, H = X.view.H;
     ctx.setTransform(X.view.dpr, 0, 0, X.view.dpr, 0, 0);
 
-    // 手势连续控制（照搬原项目 applyHand）：视角、缩放、炸散、泛光
-    applyHand(dt / 1000, W, H);
+    // 手势状态同步到场景：模式 + 文字展开标志
+    X.Tree.setMode(mode);
+    X.Tree.setTextShown(X.Text.isVisible());
 
-    // 相机：电影感轻微摆动 + 用户拖拽/手势偏移（手势驱动时停掉自动摆动）
-    const sway = handDriving ? 0 : 1;
-    X.cam.rotY = userRotY + Math.sin(now * 0.00022) * 0.075 * sway;
-    X.cam.rotX = userRotX + 0.09 + Math.sin(now * 0.00017) * 0.012 * sway;
+    // 相机：手掌位置控旋转（有手时）+ 无手时缓慢自转 + 电影感轻微摆动
+    if (!handActive) autoRot += ds * 0.05; // 参考项目 mainGroup.rotation.y += 0.05*delta
+    const sway = handActive ? 0 : 1;
+    const hRotY = handActive ? handRot.y : 0;
+    const hRotX = handActive ? X.clamp(handRot.x * 0.38, -0.3, 0.42) : 0;
+    X.cam.rotY = userRotY + autoRot + hRotY + Math.sin(now * 0.00022) * 0.075 * sway;
+    X.cam.rotX = X.clamp(userRotX + 0.09 + hRotX + Math.sin(now * 0.00017) * 0.012 * sway, -0.35, 0.55);
     X.syncCam(W, H); // 每帧缓存三角函数与投影常量
 
     // 背景
@@ -301,7 +460,6 @@
     if (state === 'INTRO') {
       const cometDone = X.FX.drawComet(ctx, dt);
       if (cometDone && !cometBurstDone) {
-        // 彗星落地：粉雾爆开，进入汇聚
         X.FX.burstFireworks(W, H, 2);
         cometBurstDone = true;
       }
@@ -330,7 +488,6 @@
           X.FX.emitHearts(W * 0.5, H * 0.62, 10);
           celebrateWave = 1;
         }
-        // 持续放烟花
         if (Math.random() < 0.028) X.FX.launchFirework(W, H);
         if (stateT > 6500) state = 'DONE';
       } else if (state === 'DONE') {
@@ -339,8 +496,11 @@
       }
     }
 
-    // 树（在地面与人之间：树在原点，人在 z>0 更靠近相机，所以先画树再画人）
+    // 树（在地面与人之间）
     X.Tree.draw(ctx, W, H, dt, now, gather, theme, ribbon);
+
+    // 照片粒子（树上的相框，参与 TREE/SCATTER/FOCUS 三模式）
+    X.Photos.draw(ctx, W, H, dt, now, mode, X.Text.isVisible(), theme);
 
     // 人物 + 爱心发射点回调
     X.People.draw(ctx, W, H, now, phase, p, theme, {
@@ -352,11 +512,15 @@
     });
 
     // 飘雪 & 烟花 & 爱心（最上层）
-    X.FX.drawSnow(ctx, W, H, dt);
+    X.FX.drawSnow(ctx, W, H, dt, theme);
     X.FX.drawAndUpdate(ctx, dt);
 
-    // 泛光脉冲（对应原项目 uStrength = 0.62 + bloomPulse*0.75 + explode*0.30）
-    const bloom = bloomPulse * 0.75 + X.Tree.getExplode() * 0.30;
+    // 金色祝福文字（✌ 显示）
+    X.Text.draw(ctx, W, H, now, theme);
+
+    // 泛光脉冲
+    bloomPulse = Math.max(0, bloomPulse - ds * 1.8);
+    const bloom = bloomPulse * 0.75;
     if (bloom > 0.01) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';

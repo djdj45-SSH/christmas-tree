@@ -80,10 +80,11 @@
     return m || '未知错误';
   }
 
-  // 与原开源项目一致的中文标签
+  // 与参考项目 newlxj/christmas-tree-for-tiktok 一致的中文标签
   const GESTURE_LABEL = {
-    open: '张掌 · 转树', point: '单指 · 转树', victory: '✌ · 切歌',
-    pinch: '捏合 · 缩放', fist: '握拳 · 炸开', none: '—'
+    ok: 'OK · 隐藏/显示界面', shaka: '🤙 · 白色主题', victory: '✌ · 金色祝福',
+    thumb: '👍 · 黑色主题', point: '☝ · 聚焦照片', fist: '✊ · 聚成圣诞树',
+    open: '🖐 · 粒子散开', none: '…'
   };
 
   // 手指骨架连线（MediaPipe 21 点标准连接）
@@ -93,36 +94,60 @@
     [13,17],[17,18],[18,19],[19,20], [0,17]
   ];
 
-  // 21 个关键点的几何分类（照搬原开源项目 jirui_index.html）
-  // 返回 { name, pinch, palm, thumbOut }，供连续状态驱动使用
-  function dist3(a, b) {
-    const dx = a.x - b.x, dy = a.y - b.y, dz = (a.z || 0) - (b.z || 0);
-    return Math.hypot(dx, dy, dz);
-  }
+  // 21 个关键点的几何分类：1:1 照搬参考项目 newlxj/christmas-tree-for-tiktok
+  // 的 processGestures 启发式阈值（到手腕的 2D 距离，OPEN_THRESH=0.3 / CLOSED_THRESH=0.25）
+  // 返回 { name, palm, rot }；gestureLock 冷却由 main.js 逐帧管理
+  function dist2(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
   function classify(lm) {
-    const wrist = lm[0], midMcp = lm[9];
-    const size = Math.max(dist3(wrist, midMcp), 1e-4);
-    const tips = [8, 12, 16, 20], pips = [6, 10, 14, 18];
-    let ext = 0;
-    for (let i = 0; i < 4; i++) {
-      if (dist3(lm[tips[i]], wrist) > dist3(lm[pips[i]], wrist) * 1.08) ext++;
-    }
-    const pinch = dist3(lm[4], lm[8]) / size;
-    const thumbOut = dist3(lm[4], lm[17]) > dist3(lm[3], lm[17]) * 1.05;
+    const wrist = lm[0], thumbTip = lm[4], indexTip = lm[8];
+    const middleTip = lm[12], ringTip = lm[16], pinkyTip = lm[20], palm = lm[9];
 
+    const distThumb = dist2(thumbTip, wrist);
+    const distIndex = dist2(indexTip, wrist);
+    const distMiddle = dist2(middleTip, wrist);
+    const distRing = dist2(ringTip, wrist);
+    const distPinky = dist2(pinkyTip, wrist);
+
+    const OPEN_THRESH = 0.3, CLOSED_THRESH = 0.25;
+    const isIndexOpen = distIndex > OPEN_THRESH;
+    const isMiddleOpen = distMiddle > OPEN_THRESH;
+    const isRingOpen = distRing > OPEN_THRESH;
+    const isPinkyOpen = distPinky > OPEN_THRESH;
+    const isThumbOpen = distThumb > 0.3;
+
+    // OK：拇指尖与食指尖接触，其余三指伸直
+    const distThumbIndex = dist2(thumbTip, indexTip);
+    const isOkGesture = distThumbIndex < 0.1 && isMiddleOpen && isRingOpen && isPinkyOpen;
+    // SHAKA(🤙)：拇指+小指张开，中间三指闭合
+    const isShaka = isThumbOpen && isPinkyOpen &&
+      distIndex < CLOSED_THRESH && distMiddle < CLOSED_THRESH && distRing < CLOSED_THRESH;
+    // 剪刀手 ✌：食指+中指张开，无名指+小指闭合
+    const isVictory = isIndexOpen && isMiddleOpen &&
+      distRing < CLOSED_THRESH && distPinky < CLOSED_THRESH;
+    // 点赞 👍：拇指张开，其余闭合
+    const isThumb = isThumbOpen &&
+      distIndex < CLOSED_THRESH && distMiddle < CLOSED_THRESH &&
+      distRing < CLOSED_THRESH && distPinky < CLOSED_THRESH;
+    // 单指 ☝：仅食指张开
+    const isPoint = isIndexOpen && !isMiddleOpen && !isRingOpen && !isPinkyOpen;
+    // 握拳 ✊ / 张开 🖐
+    const isFist = distIndex < CLOSED_THRESH && distMiddle < CLOSED_THRESH &&
+      distRing < CLOSED_THRESH && distPinky < CLOSED_THRESH;
+    const isOpen = isIndexOpen && isMiddleOpen && isRingOpen && isPinkyOpen;
+
+    // 优先级与参考项目完全一致
     let name = 'none';
-    if (pinch < 0.42) name = 'pinch';
-    else if (ext === 0) name = 'fist';
-    else if (ext >= 4) name = 'open';
-    else if (ext === 2 && dist3(lm[8], wrist) > dist3(lm[12], wrist) * 0.75) name = 'victory';
-    else if (ext === 1) name = 'point';
+    if (isOkGesture) name = 'ok';
+    else if (isShaka) name = 'shaka';
+    else if (isVictory) name = 'victory';
+    else if (isThumb) name = 'thumb';
+    else if (isPoint) name = 'point';
+    else if (isFist) name = 'fist';
+    else if (isOpen) name = 'open';
 
-    // 掌心位置（镜像到预览画面坐标系，与原项目一致）
-    const palm = {
-      x: 1 - (lm[9].x * 0.5 + lm[0].x * 0.5),
-      y: lm[9].y * 0.6 + lm[0].y * 0.4
-    };
-    return { name, pinch, palm, thumbOut };
+    // 掌心位置直接驱动树旋转（与参考项目 targetRotY=(0.5-palm.x)*3, targetRotX=(palm.y-0.5)*2 一致）
+    const rot = { y: (0.5 - palm.x) * 3, x: (palm.y - 0.5) * 2 };
+    return { name, palm: { x: palm.x, y: palm.y }, rot };
   }
   G._classify = classify; // 便于单元测试
 
@@ -177,11 +202,13 @@
       try {
         const res = landmarker.detectForVideo(video, now);
         const lm = res && res.landmarks && res.landmarks[0];
-        // 照搬原项目：每帧输出连续状态（name / pinch / palm），由主循环平滑驱动场景
-        const info = lm ? classify(lm) : { name: 'none', pinch: 1, palm: null, thumbOut: false };
+        // 每帧输出分类结果与检测状态，由 main.js 管理模式/冷却/动作
+        const info = lm
+          ? Object.assign({ detected: true }, classify(lm))
+          : { name: 'none', detected: false, palm: null, rot: null };
         drawPreview(lm, info.name);
         if (typeof G.onFrame === 'function') G.onFrame(info);
-        if (labelEl) labelEl.textContent = GESTURE_LABEL[info.name] || '—';
+        if (labelEl) labelEl.textContent = lm ? (GESTURE_LABEL[info.name] || '…') : '未找到手';
       } catch (e) { /* 忽略单帧异常，不中断识别 */ }
     }
     requestAnimationFrame(loop);

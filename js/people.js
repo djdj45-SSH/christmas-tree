@@ -24,7 +24,7 @@
     const g = ctx.createLinearGradient(0, horizon - 40, 0, H);
     g.addColorStop(0, 'rgba(45,20,52,0)');
     g.addColorStop(0.35, theme.ground + '0.55)');
-    g.addColorStop(1, 'rgba(12,4,18,0.96)');
+    g.addColorStop(1, theme.groundBottom || 'rgba(12,4,18,0.96)');
     ctx.fillStyle = g;
     ctx.fillRect(0, horizon - 40, W, H - horizon + 40);
 

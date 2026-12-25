@@ -16,6 +16,7 @@ window.Xmas = window.Xmas || {};
       glow: 'rgba(255,111,181,',
       ribbon: '#ffaad6',
       ground: 'rgba(42,18,48,',
+      groundBottom: 'rgba(12,4,18,0.96)',
       path: 'rgba(255,190,225,'
     },
     gold: {
@@ -25,7 +26,34 @@ window.Xmas = window.Xmas || {};
       glow: 'rgba(255,217,138,',
       ribbon: '#ffe0a3',
       ground: 'rgba(22,18,28,',
+      groundBottom: 'rgba(8,6,12,0.96)',
       path: 'rgba(255,217,138,'
+    },
+    // 👍 点赞：纯黑背景（照搬参考项目 setTheme('dark')）
+    dark: {
+      name: 'dark',
+      skyTop: '#000000', skyMid: '#000000', skyBottom: '#000000',
+      palette: ['#ffd98a', '#ffe9b8', '#d4af37', '#ff8f6b', '#ffd166', '#ffffff'],
+      glow: 'rgba(212,175,55,',
+      ribbon: '#d4af37',
+      ground: 'rgba(8,6,10,',
+      groundBottom: 'rgba(4,3,6,0.96)',
+      path: 'rgba(212,175,55,',
+      snowColor: '#ffffff',
+      light: false
+    },
+    // 🤙 SHAKA：白色背景 + 黑色雪花（照搬参考项目 setTheme('light')）
+    light: {
+      name: 'light',
+      skyTop: '#f0f0f0', skyMid: '#eae6e0', skyBottom: '#e2dcd4',
+      palette: ['#d4af37', '#b8860b', '#8a5a00', '#c0392b', '#1e7a44', '#6c5ce7'],
+      glow: 'rgba(180,140,60,',
+      ribbon: '#b8860b',
+      ground: 'rgba(150,140,130,',
+      groundBottom: 'rgba(205,196,182,0.92)',
+      path: 'rgba(120,90,40,',
+      snowColor: '#222222',
+      light: true
     }
   };
 

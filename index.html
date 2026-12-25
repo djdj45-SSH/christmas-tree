@@ -62,12 +62,62 @@
     letter-spacing:5px;opacity:.9;text-shadow:0 0 14px rgba(255,160,210,.8)}
 
   /* 底部交互提示 */
-  #hint{position:fixed;left:0;right:0;bottom:26px;z-index:20;text-align:center;pointer-events:none;
-    color:#f3d6e6;font-size:13px;letter-spacing:1.5px;opacity:0;transition:opacity .8s;
+  #hint{position:fixed;left:0;right:0;bottom:106px;z-index:20;text-align:center;pointer-events:none;
+    color:#f3d6e6;font-size:12px;letter-spacing:1.2px;opacity:0;transition:opacity .8s;
     text-shadow:0 0 10px rgba(255,111,181,.5)}
   #hint .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#ff8fc7;
     margin:0 10px 2px;box-shadow:0 0 8px #ff6fb5;animation:pulse 1.8s infinite}
   @keyframes pulse{50%{opacity:.35;transform:scale(.7)}}
+
+  /* 底部功能按钮（照搬参考项目：📷 添加相片 / ⚙️ 高级模式 / 🔗 分享好友） */
+  #uiContainer{position:fixed;left:0;right:0;bottom:52px;z-index:26;
+    display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:10px;
+    transition:opacity .5s;pointer-events:none}
+  #uiContainer .btn-glass{pointer-events:auto}
+  .upload-wrapper{display:inline-block}
+  #fileInput{display:none}
+  .btn-glass{padding:9px 18px;border-radius:999px;cursor:pointer;
+    border:1px solid rgba(255,217,138,.4);background:rgba(24,10,30,.55);
+    backdrop-filter:blur(8px);color:#ffe8d0;font-size:13px;letter-spacing:1px;
+    font-family:inherit;transition:transform .18s,background .18s,border-color .18s,box-shadow .18s;
+    white-space:nowrap}
+  .btn-glass:hover{transform:translateY(-2px);background:rgba(60,22,58,.78);
+    border-color:rgba(255,217,138,.75);box-shadow:0 0 16px rgba(255,180,120,.28)}
+
+  /* 底部手势说明（参考项目 helper-text） */
+  .helper-text{position:fixed;left:0;right:0;bottom:14px;z-index:20;text-align:center;
+    pointer-events:none;color:#f3d6e6;font-size:11px;letter-spacing:.5px;line-height:1.6;
+    opacity:.82;text-shadow:0 0 10px rgba(255,111,181,.45);padding:0 14px}
+
+  /* 高级模式面板（祝福语自定义 + 音乐播放 + 手势状态） */
+  #advPanel{position:fixed;left:18px;top:130px;z-index:32;width:252px;
+    border-radius:14px;border:1px solid rgba(255,217,138,.35);
+    background:rgba(20,8,30,.82);backdrop-filter:blur(12px);padding:13px 14px;
+    box-shadow:0 10px 34px rgba(0,0,0,.45),0 0 22px rgba(255,150,110,.16);
+    color:#ffe8d0;display:none}
+  #advPanel.show{display:block}
+  #advPanel h3{font-size:12px;letter-spacing:2px;color:#ffd98a;margin-bottom:7px;
+    font-weight:500;text-transform:uppercase}
+  #debugInfo{font-size:12px;color:#ffe0f0;margin-bottom:10px;letter-spacing:.4px}
+  #advPanel label{display:block;font-size:11px;color:#ffd98a;margin:8px 0 4px;
+    border-top:1px solid rgba(212,175,55,.25);padding-top:8px}
+  #customTextInput{width:100%;background:rgba(0,0,0,.42);border:1px solid rgba(255,217,138,.45);
+    color:#fff3e0;padding:6px 8px;border-radius:6px;font-family:inherit;font-size:12px;
+    outline:none;box-sizing:border-box}
+  #customTextInput:focus{border-color:#ffd98a;box-shadow:0 0 10px rgba(255,217,138,.25)}
+  .advRow{display:flex;align-items:center;justify-content:space-between;margin-top:10px;
+    border-top:1px solid rgba(212,175,55,.25);padding-top:9px}
+  #btnAudio{padding:5px 14px;border-radius:6px;border:1px solid rgba(255,217,138,.55);
+    background:rgba(0,0,0,.4);color:#ffd98a;font-size:12px;cursor:pointer;font-family:inherit;
+    transition:background .18s}
+  #btnAudio:hover{background:rgba(255,217,138,.18)}
+  #advNote{margin-top:8px;font-size:10px;color:#d7b8cf;line-height:1.5;opacity:.85}
+  @media (max-width:640px){
+    #advPanel{left:10px;top:112px;width:220px;padding:10px 11px}
+    #uiContainer{bottom:44px;gap:7px}
+    .btn-glass{padding:7px 12px;font-size:11px;letter-spacing:.5px}
+    .helper-text{font-size:10px;bottom:8px}
+  }
 
   /* 开始按钮（剧情入口） */
   #startBtn{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:25;
@@ -123,9 +173,10 @@
     opacity:0;transition:opacity .3s,transform .3s;box-shadow:0 0 20px rgba(255,111,181,.25)}
   #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-  /* 隐藏 UI 模式 */
+  /* 隐藏 UI 模式（H 键 / 👌 OK 手势） */
   body.clean #codePanel,body.clean #badge,body.clean #tools,body.clean #hint,
-  body.clean #startBtn,body.clean #titleWrap,body.clean #handPanel{opacity:0!important;pointer-events:none!important}
+  body.clean #startBtn,body.clean #titleWrap,body.clean #handPanel,
+  body.clean #uiContainer,body.clean .helper-text,body.clean #advPanel{opacity:0!important;pointer-events:none!important}
 </style>
 </head>
 <body>
@@ -142,9 +193,34 @@
 
 <div id="tools">
   <button class="tool" id="btnGesture" title="手势控制">✋</button>
-  <button class="tool" id="btnMusic" title="背景音乐">♪</button>
   <button class="tool" id="btnReplay" title="重播剧情">↺</button>
   <button class="tool" id="btnFull" title="全屏">⛶</button>
+</div>
+
+<!-- 高级模式面板（祝福语输入 + 音乐播放 + 手势状态，照搬参考项目） -->
+<div id="advPanel">
+  <h3>⚙️ 高级模式</h3>
+  <div id="debugInfo">你的手势: 未开启</div>
+  <label for="customTextInput">自定义祝福语（剪刀手 ✌️ 展示，最多 20 字）</label>
+  <input type="text" id="customTextInput" value="Merry Christmas" maxlength="20">
+  <div class="advRow">
+    <span style="font-size:11px;color:#ffd98a">背景音乐</span>
+    <button id="btnAudio">▶ 播放</button>
+  </div>
+  <div id="advNote">手势骨骼预览在左下角小窗（点标题栏可折叠）。<br>浏览器需 https 或 localhost 才允许摄像头。</div>
+</div>
+
+<!-- 底部功能按钮（照搬参考项目） -->
+<div id="uiContainer">
+  <div class="upload-wrapper">
+    <button class="btn-glass" id="btnPhoto">📷 添加相片</button>
+    <input type="file" id="fileInput" accept="image/*" multiple>
+  </div>
+  <button class="btn-glass" id="btnAdvanced">⚙️ 高级模式</button>
+  <button class="btn-glass" id="btnShare">🔗 分享好友</button>
+</div>
+<div class="helper-text">
+  手势说明：☝️放大照片 | 🖐️散开 | ✊圣诞树 | 👍黑色背景 | ✌️祝福 | 按“H”或 OK👌 隐藏界面
 </div>
 
 <button id="startBtn">点一下，让他们走向彼此</button>
@@ -161,6 +237,8 @@
 <script src="js/sprites.js"></script>
 <script src="js/fx.js"></script>
 <script src="js/tree.js"></script>
+<script src="js/photos.js"></script>
+<script src="js/text.js"></script>
 <script src="js/people.js"></script>
 <script src="js/gesture.js"></script>
 <script src="js/gesture-mediapipe.js"></script>

@@ -13,8 +13,12 @@
   let lights = [];
   let lightWave = -1;      // 树灯点亮进度 0..1，-1 表示未触发
   let lightGlow = 0;       // 整体亮度增益（相拥后提升）
-  let burst = 0;           // 粒子爆散程度 0..1（握拳按住时=1，松手回弹）
-  let explodeTarget = 0;   // 握拳按住的目标值（照搬原项目 explodeTarget）
+  let burst = 0;           // 剧情爆散/泛光用（CELEBRATE），手势散开由 mode 驱动
+  let explodeTarget = 0;   // 剧情爆发目标值
+  // 参考项目三模式：tree=聚成树 / scatter=散开 / focus=聚焦某张照片
+  let mode = 'tree';
+  let modeMix = 0;         // 0=树形，1=散开/聚焦退散（逐帧平滑，对应 mesh.position.lerp）
+  let textShown = false;   // ✌ 金色祝福文字显示时背景散得更远（×5）
 
   // 世界坐标生成：t=0 在树底，t=1 在树顶
   function conePoint(t, ang, rScale) {
@@ -84,19 +88,27 @@
   Tree.triggerBurst = function () {
     burst = 1;
   };
-  // 握拳按住 → 1，松开 → 0（原项目 explode 连续驱动）
   Tree.setExplode = function (on) {
     explodeTarget = on ? 1 : 0;
   };
   Tree.getExplode = function () { return burst; };
+
+  // 参考项目三模式入口
+  Tree.setMode = function (m) { mode = m || 'tree'; };
+  Tree.getMode = function () { return mode; };
+  Tree.setTextShown = function (v) { textShown = !!v; };
 
   // gather: 0 = 完全散开（星云盘），1 = 完全聚成树
   // ribbonProgress: 0..1 光带绕树进度（开场）
   Tree.draw = function (ctx, W, H, dt, t, gather, theme, ribbonProgress) {
     if (lightWave >= 0 && lightWave < 1.4) lightWave += dt / 1900;
     if (lightWave > 1.4) lightWave = 1.4;
-    // 照搬原项目：explode 平滑趋近目标（按住握拳=1，松开=0 回弹）
     burst += (explodeTarget - burst) * Math.min(1, dt / 1000 * 3.4);
+    // 模式混合：tree→0，scatter/focus→1（对应参考项目 mesh.position.lerp(targetPos,0.05)）
+    const targetMix = mode === 'tree' ? 0 : 1;
+    modeMix += (targetMix - modeMix) * Math.min(1, dt / 1000 * 3.0);
+    // 散开倍率：✌ 金色文字显示 ×5、聚焦 ×1.5、普通散开 ×1（与参考项目一致）
+    const scatterMul = mode === 'focus' ? 1.5 : (textShown ? 5.0 : 1.0);
     // 亮起后维持柔和常亮
     const targetGlow = lightWave >= 0 ? Math.min(1, lightWave) : 0;
     lightGlow = X.lerp(lightGlow, targetGlow, 0.08);
@@ -105,9 +117,12 @@
     const c = X.cam;
     const glowScale = 1 + lightGlow * 0.4;
     const alphaBase = 0.92 + lightGlow * 0.45;
-    const ex = burst * burst;          // 与原项目 uExplode^2 一致
+    const ex = burst * burst;          // 剧情爆发强度
     const burstK = ex * 5.0;           // 粒子沿随机方向炸开距离
     const spriteAlpha = 1.0; // 精灵中心是白核、边缘柔光，需满 alpha 才有足够亮度
+
+    // 散开/聚焦时树形装饰（灯、光带、顶星）淡出，避免抢照片/文字
+    const treeVis = 1 - modeMix;
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -115,9 +130,13 @@
     // 粒子：加法混合满足交换律，无需深度排序；drawImage 精灵替代 shadowBlur
     for (let i = 0; i < particles.length; i++) {
       const p = particles[i];
-      let wx = p.sx + (p.tx - p.sx) * eGather;
-      let wy = p.sy + (p.ty - p.sy) * eGather;
-      let wz = p.sz + (p.tz - p.sz) * eGather;
+      // 树形目标（含开场汇聚）与散开目标按 modeMix 插值
+      const twx = p.sx + (p.tx - p.sx) * eGather;
+      const twy = p.sy + (p.ty - p.sy) * eGather;
+      const twz = p.sz + (p.tz - p.sz) * eGather;
+      let wx = twx + (p.sx * scatterMul - twx) * modeMix;
+      let wy = twy + (p.sy * scatterMul - twy) * modeMix;
+      let wz = twz + (p.sz * scatterMul - twz) * modeMix;
       if (burstK > 0) {
         wx += p.bx * burstK;
         wy += p.by * burstK * 0.75 + ex * (p.phase / 6.28 - 0.35) * 3.4; // 炸开时略微上浮
@@ -144,7 +163,7 @@
     }
 
     // ---- 树灯：自下而上点亮一圈的波纹（精灵替代 createRadialGradient）----
-    if (lightWave >= 0) {
+    if (lightWave >= 0 && treeVis > 0.02) {
       const haloSprite = X.halo('#ff9ed0');
       const coreSprite = X.sprite('#fff7e8');
       for (let i = 0; i < lights.length; i++) {
@@ -154,7 +173,7 @@
         const dd = (diff - 0.06) * 12;
         const flash = Math.exp(-dd * dd) * 1.6;
         const steady = 0.55 + 0.45 * Math.sin(t * 0.004 + l.phase);
-        const a = X.clamp(0.35 * steady + flash, 0, 1);
+        const a = X.clamp(0.35 * steady + flash, 0, 1) * treeVis;
         const pr = X.project(l.x, l.y, l.z, W, H);
         const r = Math.max(1.2, (2.2 + flash * 3) * pr.scale * 0.045);
         const haloR = r * 4.5;
@@ -167,7 +186,7 @@
     }
 
     // ---- 螺旋光带（开场从下往上绕出树）----
-    if (ribbonProgress > 0 && ribbonProgress < 1.15) {
+    if (ribbonProgress > 0 && ribbonProgress < 1.15 && treeVis > 0.02) {
       const maxT = X.clamp(ribbonProgress, 0, 1);
       const steps = 120;
       ctx.beginPath();
@@ -180,7 +199,7 @@
         if (!started) { ctx.moveTo(pr.x, pr.y); started = true; }
         else ctx.lineTo(pr.x, pr.y);
       }
-      const ra = X.clamp(1.15 - ribbonProgress, 0, 1) * 0.9 + 0.12;
+      const ra = (X.clamp(1.15 - ribbonProgress, 0, 1) * 0.9 + 0.12) * treeVis;
       ctx.strokeStyle = theme.ribbon;
       ctx.globalAlpha = ra * 0.28;
       ctx.lineWidth = 8;
@@ -192,7 +211,7 @@
     }
 
     // ---- 常驻绕树斜扫光带（参考图里横穿树身、末端带光球的亮线）----
-    if (gather > 0.85) {
+    if (gather > 0.85 && treeVis > 0.02) {
       const sweep = (t * 0.00055) % 1; // 0..1 循环扫过
       const steps = 46;
       const trailStart = Math.max(0, sweep - 0.34);
@@ -206,7 +225,7 @@
         if (!started) { ctx.moveTo(pr.x, pr.y); started = true; }
         else ctx.lineTo(pr.x, pr.y);
       }
-      const fade = Math.sin(sweep * Math.PI); // 两端淡入淡出
+      const fade = Math.sin(sweep * Math.PI) * treeVis; // 两端淡入淡出
       ctx.strokeStyle = theme.ribbon;
       ctx.lineWidth = 2.0;
       ctx.globalAlpha = fade * 0.55;
@@ -227,7 +246,7 @@
     // ---- 树顶巨型粉白光球（参考图顶部的发光球）----
     const top = { x: 0, y: X.CFG.groundY + X.CFG.treeHeight + 0.55, z: 0 };
     const sp = X.project(top.x, top.y, top.z, W, H);
-    const starA = X.clamp(gather * 1.3, 0, 1) * (1 - burst * 0.5);
+    const starA = X.clamp(gather * 1.3, 0, 1) * (1 - burst * 0.5) * treeVis;
     const orb = (1.0 + 0.10 * Math.sin(t * 0.003)) * sp.scale * 0.22;
     X.drawHalo(ctx, sp.x, sp.y, orb * 8.0, '#ff7ec2', starA * (0.6 + lightGlow * 0.25));
     X.drawHalo(ctx, sp.x, sp.y, orb * 3.8, '#ffd0ec', starA * 0.9);

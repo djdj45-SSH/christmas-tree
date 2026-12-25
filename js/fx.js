@@ -102,8 +102,9 @@
       });
     }
   };
-  FX.drawSnow = function (ctx, W, H, dt) {
+  FX.drawSnow = function (ctx, W, H, dt, theme) {
     ctx.save();
+    const snowColor = (theme && theme.snowColor) || '#fff4fb';
     for (const s of snow) {
       s.y += s.vy * dt;
       s.x += (s.vx + Math.sin(s.phase + performance.now() * 0.0006) * 0.00008) * dt;
@@ -111,7 +112,7 @@
       if (s.x < -0.02) s.x = 1.02;
       if (s.x > 1.02) s.x = -0.02;
       ctx.globalAlpha = 0.25 + 0.5 * s.depth;
-      ctx.fillStyle = '#fff4fb';
+      ctx.fillStyle = snowColor;
       ctx.beginPath();
       ctx.arc(s.x * W, s.y * H, s.r * s.depth, 0, Math.PI * 2);
       ctx.fill();

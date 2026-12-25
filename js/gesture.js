@@ -1,11 +1,16 @@
 /* ============================================================
  * gesture.js — 手势识别统一接口（由 gesture-mediapipe.js 实现）
  *
- * 沿用原开源项目（jirui_index.html）的连续手势映射：
- *   🖐 open / ☝ point / ✌ victory -> 手掌位置连续控制「转树 + 俯仰」
- *   🤏 pinch                      -> 捏合程度连续控制「相机远近」
- *   ✊ fist                        -> 按住「粒子炸散」，松拳「烟花 + 泛光」
- *   ✌ victory 边沿                -> 切换背景音乐
+ * 手势体系照搬参考项目 newlxj/christmas-tree-for-tiktok：
+ *   ☝ point   -> 随机聚焦放大一张照片（FOCUS 模式）
+ *   🖐 open    -> 粒子散开（SCATTER 模式）
+ *   ✊ fist    -> 粒子聚成圣诞树（TREE 模式）
+ *   👍 thumb   -> 切换暗色主题（黑色背景）
+ *   🤙 shaka   -> 切换浅色主题（白色背景）
+ *   ✌ victory -> 显示金色祝福文字并让背景散开
+ *   👌 ok      -> 隐藏/显示 UI（同 H 键）
+ *   手掌位置   -> 连续控制树旋转（左右 / 上下）
+ *   冷却 gestureLock 由 main.js 逐帧管理（照搬参考项目）
  * ============================================================ */
 (function (X) {
   'use strict';
@@ -15,7 +20,7 @@
     loading: false,
     onGesture: null,     // 兼容旧接口（当前未用）
     onStatus: null,      // 由 main.js 注入：状态变化时回调 (state, detail)
-    onFrame: null,       // 由 main.js 注入：每帧识别结果回调 ({name,pinch,palm,thumbOut})
+    onFrame: null,       // 由 main.js 注入：每帧识别结果回调 ({detected,name,palm,rot})
     _handlers: {},
 
     status: function (state, detail) {
