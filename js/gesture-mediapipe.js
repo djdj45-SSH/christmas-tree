@@ -26,6 +26,30 @@
 
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+  // 带超时+重试的下载：用于模型和 wasm，避免移动网络下一次抖动就整体失败
+  async function fetchWithRetry(url, tries, label) {
+    let lastErr = null;
+    for (let i = 0; i < tries; i++) {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
+      try {
+        if (statusEl) statusEl.textContent = label + '下载中' + (i ? ' (' + (i + 1) + '/' + tries + ')' : '') + '…';
+        const r = await fetch(url, ctrl ? { signal: ctrl.signal, cache: 'force-cache' } : undefined);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return await r.arrayBuffer();
+      } catch (e) {
+        lastErr = e;
+        if (i < tries - 1) {
+          if (statusEl) statusEl.textContent = label + '下载超时，重试 (' + (i + 2) + '/' + tries + ')…';
+          await sleep(700 * (i + 1));
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+    throw lastErr;
+  }
+
   // 模块导入重试：浏览器会缓存失败的同 URL import，重试必须换 URL
   async function importWithRetry(url, tries) {
     let lastErr = null;
@@ -172,6 +196,13 @@
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         throw new Error('当前环境不支持摄像头（需 HTTPS 或 localhost）');
       }
+      // 等 Service Worker 接管后再下载，确保首次下载即被持久化缓存（最多等 3s）
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        await Promise.race([
+          navigator.serviceWorker.ready.catch(() => {}),
+          sleep(3000)
+        ]);
+      }
       stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
         audio: false
@@ -187,28 +218,41 @@
       if (statusEl) statusEl.textContent = '正在加载手势模型…';
       // ESM 动态导入失败（网络抖动）时加查询串重试：浏览器会缓存失败的同 URL import
       const mod = await importWithRetry(BASE + 'vision_bundle.js', 3);
-      const vision = await mod.FilesetResolver.forVisionTasks(BASE + 'wasm');
+
+      // 自己带超时+重试下载模型（7.8MB），再以 modelAssetBuffer 交给 MediaPipe，
+      // 避免黑盒 fetch 一次超时就整体失败；Service Worker 会把它持久化缓存
+      const modelBuf = await fetchWithRetry(BASE + 'models/hand_landmarker.task', 3, '手势模型');
+
+      // wasm 解析同样加重试
+      let vision = null, lastErr = null;
+      for (let i = 0; i < 3 && !vision; i++) {
+        if (i > 0 && statusEl) statusEl.textContent = '运行时加载重试 (' + (i + 1) + '/3)…';
+        try { vision = await mod.FilesetResolver.forVisionTasks(BASE + 'wasm'); }
+        catch (e) { lastErr = e; await sleep(700 * i); }
+      }
+      if (!vision) throw lastErr || new Error('wasm 运行时加载失败');
+
       const optsBase = {
         runningMode: 'VIDEO', numHands: 1,
         minHandDetectionConfidence: 0.5,
         minHandPresenceConfidence: 0.5,
         minTrackingConfidence: 0.5
       };
-      // wasm / 模型 7.8MB 下载同样可能受网络抖动影响：整体重试 3 次
-      let lastErr = null;
+      // 用已下载的模型缓冲初始化；GPU 优先、失败降级 CPU，整体重试
       for (let attempt = 0; attempt < 3 && !landmarker; attempt++) {
         if (attempt > 0) {
-          if (statusEl) statusEl.textContent = '模型下载超时，重试中 (' + (attempt + 1) + '/3)…';
-          await sleep(900 * attempt);
+          if (statusEl) statusEl.textContent = '初始化重试 (' + (attempt + 1) + '/3)…';
+          await sleep(700 * attempt);
         }
         try {
           const opts = Object.assign({}, optsBase, {
-            baseOptions: { modelAssetPath: BASE + 'models/hand_landmarker.task', delegate: 'GPU' }
+            baseOptions: { modelAssetBuffer: new Uint8Array(modelBuf), delegate: 'GPU' }
           });
           try {
             landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
           } catch (gpuErr) {
             opts.baseOptions.delegate = 'CPU';
+            opts.baseOptions.modelAssetBuffer = new Uint8Array(modelBuf);
             landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
           }
         } catch (e) {

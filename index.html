@@ -137,6 +137,12 @@
 <div id="hint">拖动旋转视角<span class="dot"></span>点击放烟花<span class="dot"></span>✋ 开启手势<span class="dot"></span>按 H 隐藏界面</div>
 <div id="toast"></div>
 
+<script>
+  // 注册 Service Worker：持久化缓存手势模型与 wasm，避免手机端每次重下 17MB 失败
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register(new URL('sw.js', location.href)).catch(function () {});
+  }
+</script>
 <script src="js/config.js"></script>
 <script src="js/sprites.js"></script>
 <script src="js/fx.js"></script>
