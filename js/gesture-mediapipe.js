@@ -168,7 +168,7 @@
   function loop(now) {
     if (!running || !landmarker) return;
     // 检测节流 ~26fps，避免 GPU 过载拖累主场景
-    if (video.readyState >= 2 && now - lastDetect >= 38) {
+    if (video && video.readyState >= 2 && video.videoWidth > 0 && now - lastDetect >= 38) {
       lastDetect = now;
       try {
         const res = landmarker.detectForVideo(video, now);
@@ -207,13 +207,14 @@
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
         audio: false
       });
-      video = document.createElement('video');
+      // 关键：预览与推理共用同一个挂载在 DOM 里的 video。
+      // 之前另建了一个游离 video 做推理，手机浏览器不会为未挂载 DOM 的 video 解码帧，
+      // 导致预览有画面、detectForVideo 却始终拿不到手部关键点（原项目也是单 video）。
+      video = previewVideo;
       video.srcObject = stream;
       video.playsInline = true;
       video.muted = true;
       await video.play();
-      previewVideo.srcObject = stream;
-      await previewVideo.play();
 
       if (statusEl) statusEl.textContent = '正在加载手势模型…';
       // ESM 动态导入失败（网络抖动）时加查询串重试：浏览器会缓存失败的同 URL import
@@ -238,7 +239,12 @@
         minHandPresenceConfidence: 0.5,
         minTrackingConfidence: 0.5
       };
-      // 用已下载的模型缓冲初始化；GPU 优先、失败降级 CPU，整体重试
+      // 手机端 GPU delegate 常出现 WebGL context 启动后即被销毁（见控制台 Graph finished /
+      // destroyed WebGL context），导致 detectForVideo 静默失败；移动端直接用 CPU 更稳。
+      // 桌面仍 GPU 优先、失败降级 CPU。
+      const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+      const firstDelegate = isMobile ? 'CPU' : 'GPU';
+      // 用已下载的模型缓冲初始化；整体重试
       for (let attempt = 0; attempt < 3 && !landmarker; attempt++) {
         if (attempt > 0) {
           if (statusEl) statusEl.textContent = '初始化重试 (' + (attempt + 1) + '/3)…';
@@ -246,12 +252,12 @@
         }
         try {
           const opts = Object.assign({}, optsBase, {
-            baseOptions: { modelAssetBuffer: new Uint8Array(modelBuf), delegate: 'GPU' }
+            baseOptions: { modelAssetBuffer: new Uint8Array(modelBuf), delegate: firstDelegate }
           });
           try {
             landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
-          } catch (gpuErr) {
-            opts.baseOptions.delegate = 'CPU';
+          } catch (firstErr) {
+            opts.baseOptions.delegate = firstDelegate === 'GPU' ? 'CPU' : 'GPU';
             opts.baseOptions.modelAssetBuffer = new Uint8Array(modelBuf);
             landmarker = await mod.HandLandmarker.createFromOptions(vision, opts);
           }
